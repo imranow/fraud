@@ -1,0 +1,66 @@
+# KServe InferenceService for fraud detection model
+#
+# Deploy with: kubectl apply -f serving/kserve_config.yaml
+#
+# Prerequisites:
+#   - AKS cluster with KServe installed
+#   - Model artifacts uploaded to Azure Blob Storage
+#   - StorageUri pointing to the model location
+#
+# The model is served using the sklearn/xgboost runtime,
+# accepting V2 inference protocol requests.
+
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: fraud-detection-model
+  namespace: fraud-detection
+  annotations:
+    sidecar.istio.io/inject: "true"
+spec:
+  predictor:
+    # Autoscaling configuration
+    minReplicas: 1
+    maxReplicas: 5
+    scaleTarget: 10  # concurrent requests per pod
+    scaleMetric: concurrency
+
+    # XGBoost runtime (swap to sklearn if using LR)
+    xgboost:
+      storageUri: "https://<storage-account>.blob.core.windows.net/models/fraud-detection/latest"
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+        limits:
+          cpu: "1"
+          memory: "1Gi"
+
+  # Canary rollout for safe model updates
+  # Uncomment and set canaryTrafficPercent when deploying a new model version
+  # transformer:
+  #   containers:
+  #     - name: fraud-preprocessor
+  #       image: <acr>.azurecr.io/fraud-preprocessor:latest
+
+---
+# HorizontalPodAutoscaler override (optional)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fraud-detection-hpa
+  namespace: fraud-detection
+spec:
+  scaleTargetRef:
+    apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    name: fraud-detection-model
+  minReplicas: 1
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
